@@ -35,6 +35,7 @@ Flags (all four fields are printed by default):
 - `-w`: words
 - `-r`: runes (UTF-8 characters)
 - `-b`: bytes
+- `-L`: maximum line length in runes
 - `-json`: print counts as JSON
 
 ## Test

@@ -8,17 +8,20 @@ import (
 )
 
 type counts struct {
-	lines int
-	words int
-	runes int
-	bytes int
+	lines   int
+	words   int
+	runes   int
+	bytes   int
+	maxLine int
 }
 
-// count reads from r and counts '\n' lines, words, UTF-8 runes, and bytes.
+// count reads from r and counts '\n' lines, words, UTF-8 runes, bytes, and max line length in runes.
 func count(r io.Reader) (counts, error) {
 	reader := bufio.NewReader(r)
 	var c counts
 	inWord := false
+	lineRunes := 0
+	pendingCR := false
 
 	for {
 		ch, size, err := reader.ReadRune()
@@ -27,6 +30,21 @@ func count(r io.Reader) (counts, error) {
 			c.runes++
 			if ch == '\n' {
 				c.lines++
+				pendingCR = false
+				if lineRunes > c.maxLine {
+					c.maxLine = lineRunes
+				}
+				lineRunes = 0
+			} else {
+				if pendingCR {
+					lineRunes++
+					pendingCR = false
+				}
+				if ch == '\r' {
+					pendingCR = true
+				} else {
+					lineRunes++
+				}
 			}
 			if unicode.IsSpace(ch) {
 				inWord = false
@@ -42,6 +60,13 @@ func count(r io.Reader) (counts, error) {
 			}
 			return counts{}, err
 		}
+	}
+
+	if pendingCR {
+		lineRunes++
+	}
+	if lineRunes > c.maxLine {
+		c.maxLine = lineRunes
 	}
 
 	return c, nil
