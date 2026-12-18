@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,40 +29,157 @@ func TestCountFile(t *testing.T) {
 	}
 }
 
-func TestFormatCounts(t *testing.T) {
+func TestFormatRows(t *testing.T) {
 	c := counts{lines: 2, words: 5, runes: 24, bytes: 30}
 
 	cases := []struct {
-		name  string
-		opts  options
-		label string
-		want  string
+		name string
+		rows []countRow
+		opts options
+		want string
 	}{
 		{
-			name:  "all fields with label",
-			opts:  options{lines: true, words: true, runes: true, bytes: true},
-			label: "sample.txt",
-			want:  "2 5 24 30 sample.txt",
+			name: "all fields with label",
+			rows: []countRow{{label: "sample.txt", counts: c}},
+			opts: options{lines: true, words: true, runes: true, bytes: true},
+			want: "2 5 24 30 sample.txt",
 		},
 		{
-			name:  "runes only without label",
-			opts:  options{runes: true},
-			label: "",
-			want:  "24",
+			name: "runes only without label",
+			rows: []countRow{{counts: c}},
+			opts: options{runes: true},
+			want: "24",
 		},
 		{
-			name:  "lines and words for total",
-			opts:  options{lines: true, words: true},
-			label: "total",
-			want:  "2 5 total",
+			name: "lines and words for total",
+			rows: []countRow{{label: "total", counts: c}},
+			opts: options{lines: true, words: true},
+			want: "2 5 total",
+		},
+		{
+			name: "multiple rows aligned",
+			rows: []countRow{
+				{label: "a.txt", counts: c},
+				{label: "b.txt", counts: counts{lines: 10, words: 100, runes: 1200, bytes: 1500}},
+				{label: "total", counts: counts{lines: 12, words: 105, runes: 1224, bytes: 1530}},
+			},
+			opts: options{lines: true, words: true, runes: true, bytes: true},
+			want: strings.Join([]string{
+				" 2   5   24   30 a.txt",
+				"10 100 1200 1500 b.txt",
+				"12 105 1224 1530 total",
+			}, "\n"),
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := formatCounts(c, tc.opts, tc.label); got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
+			if got := strings.Join(formatRows(tc.rows, tc.opts), "\n"); got != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
 			}
 		})
 	}
+}
+
+func TestRun(t *testing.T) {
+	dir := t.TempDir()
+	fileA := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(fileA, []byte("one two\n"), 0o644); err != nil {
+		t.Fatalf("write a.txt: %v", err)
+	}
+	fileB := filepath.Join(dir, "b.txt")
+	if err := os.WriteFile(fileB, []byte("three four five\nsix\n"), 0o644); err != nil {
+		t.Fatalf("write b.txt: %v", err)
+	}
+
+	t.Run("file and stdin hyphen aligned", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{fileA, "-"}, strings.NewReader("alpha beta gamma\n"), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		want := "1 2  8  8 " + fileA + "\n" +
+			"1 3 17 17 -\n" +
+			"2 5 25 25 total\n"
+		if stdout.String() != want {
+			t.Errorf("got:\n%q\nwant:\n%q", stdout.String(), want)
+		}
+	})
+
+	t.Run("json stdin includes zero fields", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"--json"}, strings.NewReader(""), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		var got map[string]int
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal json: %v (%q)", err, stdout.String())
+		}
+		if len(got) != 4 || got["lines"] != 0 || got["words"] != 0 || got["runes"] != 0 || got["bytes"] != 0 {
+			t.Errorf("got %v, want all zero fields", got)
+		}
+	})
+
+	t.Run("json single flag omits other fields", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-r", "--json"}, strings.NewReader("日本語"), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		var got map[string]int
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal json: %v", err)
+		}
+		if len(got) != 1 || got["runes"] != 3 {
+			t.Errorf("got %v, want map[runes:3]", got)
+		}
+	})
+
+	t.Run("json multiple files", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"--json", fileA, fileB}, strings.NewReader(""), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		var got struct {
+			Files []struct {
+				File  string `json:"file"`
+				Lines int    `json:"lines"`
+				Words int    `json:"words"`
+				Runes int    `json:"runes"`
+				Bytes int    `json:"bytes"`
+			} `json:"files"`
+			Total struct {
+				Lines int `json:"lines"`
+				Words int `json:"words"`
+				Runes int `json:"runes"`
+				Bytes int `json:"bytes"`
+			} `json:"total"`
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal json: %v (%q)", err, stdout.String())
+		}
+		if len(got.Files) != 2 || got.Files[0].File != fileA || got.Files[1].File != fileB {
+			t.Fatalf("unexpected files: %+v", got.Files)
+		}
+		if got.Total.Lines != 3 || got.Total.Words != 6 || got.Total.Runes != 28 || got.Total.Bytes != 28 {
+			t.Errorf("unexpected total: %+v", got.Total)
+		}
+	})
+
+	t.Run("missing file returns non-zero", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		missing := filepath.Join(dir, "missing.txt")
+		code := run([]string{missing, fileA}, strings.NewReader(""), &stdout, &stderr)
+		if code != 1 {
+			t.Errorf("exit code = %d, want 1", code)
+		}
+		if stderr.Len() == 0 {
+			t.Error("expected error message on stderr")
+		}
+		if !strings.Contains(stdout.String(), fileA) {
+			t.Errorf("expected %s in stdout, got %q", fileA, stdout.String())
+		}
+	})
 }

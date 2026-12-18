@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -13,28 +15,115 @@ type options struct {
 	words bool
 	runes bool
 	bytes bool
+	json  bool
 }
 
-func formatCounts(c counts, opts options, label string) string {
+type countRow struct {
+	label  string
+	counts counts
+}
+
+type jsonCount struct {
+	File  string `json:"file,omitempty"`
+	Lines *int   `json:"lines,omitempty"`
+	Words *int   `json:"words,omitempty"`
+	Runes *int   `json:"runes,omitempty"`
+	Bytes *int   `json:"bytes,omitempty"`
+}
+
+func (o options) fields(c counts) []string {
 	var cols []string
-	if opts.lines {
+	if o.lines {
 		cols = append(cols, strconv.Itoa(c.lines))
 	}
-	if opts.words {
+	if o.words {
 		cols = append(cols, strconv.Itoa(c.words))
 	}
-	if opts.runes {
+	if o.runes {
 		cols = append(cols, strconv.Itoa(c.runes))
 	}
-	if opts.bytes {
+	if o.bytes {
 		cols = append(cols, strconv.Itoa(c.bytes))
 	}
+	return cols
+}
 
-	line := strings.Join(cols, " ")
-	if label != "" {
-		return line + " " + label
+func formatRows(rows []countRow, opts options) []string {
+	if len(rows) == 0 {
+		return nil
 	}
-	return line
+
+	grid := make([][]string, len(rows))
+	var widths []int
+	for i, row := range rows {
+		cols := opts.fields(row.counts)
+		grid[i] = cols
+		if widths == nil {
+			widths = make([]int, len(cols))
+		}
+		for j, col := range cols {
+			if len(col) > widths[j] {
+				widths[j] = len(col)
+			}
+		}
+	}
+
+	out := make([]string, len(rows))
+	for i, cols := range grid {
+		padded := make([]string, len(cols))
+		for j, col := range cols {
+			padded[j] = fmt.Sprintf("%*s", widths[j], col)
+		}
+		line := strings.Join(padded, " ")
+		if rows[i].label != "" {
+			line += " " + rows[i].label
+		}
+		out[i] = line
+	}
+	return out
+}
+
+func toJSONCount(label string, c counts, opts options) jsonCount {
+	item := jsonCount{File: label}
+	if opts.lines {
+		v := c.lines
+		item.Lines = &v
+	}
+	if opts.words {
+		v := c.words
+		item.Words = &v
+	}
+	if opts.runes {
+		v := c.runes
+		item.Runes = &v
+	}
+	if opts.bytes {
+		v := c.bytes
+		item.Bytes = &v
+	}
+	return item
+}
+
+func writeJSON(w io.Writer, rows []countRow, total *counts, opts options) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	enc := json.NewEncoder(w)
+	if total != nil {
+		items := make([]jsonCount, len(rows))
+		for i, row := range rows {
+			items[i] = toJSONCount(row.label, row.counts, opts)
+		}
+		payload := struct {
+			Files []jsonCount `json:"files"`
+			Total jsonCount   `json:"total"`
+		}{
+			Files: items,
+			Total: toJSONCount("", *total, opts),
+		}
+		return enc.Encode(payload)
+	}
+	return enc.Encode(toJSONCount(rows[0].label, rows[0].counts, opts))
 }
 
 func countFile(path string) (counts, error) {
@@ -47,54 +136,95 @@ func countFile(path string) (counts, error) {
 	return count(f)
 }
 
-func main() {
-	var opts options
-	flag.BoolVar(&opts.lines, "l", false, "print newline counts")
-	flag.BoolVar(&opts.words, "w", false, "print word counts")
-	flag.BoolVar(&opts.runes, "r", false, "print rune counts")
-	flag.BoolVar(&opts.bytes, "b", false, "print byte counts")
-	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: runecount [flags] [file...]")
-		flag.PrintDefaults()
+func countInput(path string, stdin io.Reader) (counts, error) {
+	if path == "-" {
+		return count(stdin)
 	}
-	flag.Parse()
+	return countFile(path)
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var opts options
+	fs := flag.NewFlagSet("runecount", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.BoolVar(&opts.lines, "l", false, "print newline counts")
+	fs.BoolVar(&opts.words, "w", false, "print word counts")
+	fs.BoolVar(&opts.runes, "r", false, "print rune counts")
+	fs.BoolVar(&opts.bytes, "b", false, "print byte counts")
+	fs.BoolVar(&opts.json, "json", false, "print counts as JSON")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: runecount [flags] [file...]")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 
 	if !opts.lines && !opts.words && !opts.runes && !opts.bytes {
-		opts = options{lines: true, words: true, runes: true, bytes: true}
+		opts.lines = true
+		opts.words = true
+		opts.runes = true
+		opts.bytes = true
 	}
 
-	files := flag.Args()
+	files := fs.Args()
 	if len(files) == 0 {
-		c, err := count(os.Stdin)
+		c, err := count(stdin)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "runecount: %v\n", err)
-			os.Exit(1)
+			fmt.Fprintf(stderr, "runecount: %v\n", err)
+			return 1
 		}
-		fmt.Println(formatCounts(c, opts, ""))
-		return
+		rows := []countRow{{counts: c}}
+		if opts.json {
+			if err := writeJSON(stdout, rows, nil, opts); err != nil {
+				fmt.Fprintf(stderr, "runecount: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+		fmt.Fprintln(stdout, formatRows(rows, opts)[0])
+		return 0
 	}
 
+	var rows []countRow
 	var total counts
 	exitCode := 0
 	for _, path := range files {
-		c, err := countFile(path)
+		c, err := countInput(path, stdin)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "runecount: %v\n", err)
+			fmt.Fprintf(stderr, "runecount: %v\n", err)
 			exitCode = 1
 			continue
 		}
-		fmt.Println(formatCounts(c, opts, path))
+		rows = append(rows, countRow{label: path, counts: c})
 		total.lines += c.lines
 		total.words += c.words
 		total.runes += c.runes
 		total.bytes += c.bytes
 	}
 
-	if len(files) > 1 {
-		fmt.Println(formatCounts(total, opts, "total"))
+	var totalPtr *counts
+	if len(files) > 1 && len(rows) > 0 {
+		totalPtr = &total
 	}
 
-	if exitCode != 0 {
-		os.Exit(exitCode)
+	if opts.json {
+		if err := writeJSON(stdout, rows, totalPtr, opts); err != nil {
+			fmt.Fprintf(stderr, "runecount: %v\n", err)
+			return 1
+		}
+		return exitCode
 	}
+
+	if totalPtr != nil {
+		rows = append(rows, countRow{label: "total", counts: total})
+	}
+	for _, line := range formatRows(rows, opts) {
+		fmt.Fprintln(stdout, line)
+	}
+	return exitCode
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
