@@ -19,7 +19,7 @@ func TestCountFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := counts{lines: 2, words: 2, runes: 10, bytes: 16}
+	want := counts{lines: 2, words: 2, runes: 10, bytes: 16, maxLine: 5}
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -180,6 +180,35 @@ func TestRun(t *testing.T) {
 		}
 		if !strings.Contains(stdout.String(), fileA) {
 			t.Errorf("expected %s in stdout, got %q", fileA, stdout.String())
+		}
+	})
+
+	t.Run("max line length across multiple files", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-L", fileA, fileB}, strings.NewReader(""), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		want := " 7 " + fileA + "\n" +
+			"15 " + fileB + "\n" +
+			"15 total\n"
+		if stdout.String() != want {
+			t.Errorf("got:\n%q\nwant:\n%q", stdout.String(), want)
+		}
+	})
+
+	t.Run("max line length json", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-L", "-json"}, strings.NewReader("ab\n日本語\n"), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		var got map[string]int
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal json: %v (%q)", err, stdout.String())
+		}
+		if len(got) != 1 || got["max_line"] != 3 {
+			t.Errorf("got %v, want map[max_line:3]", got)
 		}
 	})
 }

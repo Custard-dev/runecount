@@ -11,11 +11,12 @@ import (
 )
 
 type options struct {
-	lines bool
-	words bool
-	runes bool
-	bytes bool
-	json  bool
+	lines   bool
+	words   bool
+	runes   bool
+	bytes   bool
+	maxLine bool
+	json    bool
 }
 
 type countRow struct {
@@ -24,11 +25,12 @@ type countRow struct {
 }
 
 type jsonCount struct {
-	File  string `json:"file,omitempty"`
-	Lines *int   `json:"lines,omitempty"`
-	Words *int   `json:"words,omitempty"`
-	Runes *int   `json:"runes,omitempty"`
-	Bytes *int   `json:"bytes,omitempty"`
+	File    string `json:"file,omitempty"`
+	Lines   *int   `json:"lines,omitempty"`
+	Words   *int   `json:"words,omitempty"`
+	Runes   *int   `json:"runes,omitempty"`
+	Bytes   *int   `json:"bytes,omitempty"`
+	MaxLine *int   `json:"max_line,omitempty"`
 }
 
 func (o options) fields(c counts) []string {
@@ -44,6 +46,9 @@ func (o options) fields(c counts) []string {
 	}
 	if o.bytes {
 		cols = append(cols, strconv.Itoa(c.bytes))
+	}
+	if o.maxLine {
+		cols = append(cols, strconv.Itoa(c.maxLine))
 	}
 	return cols
 }
@@ -101,6 +106,10 @@ func toJSONCount(label string, c counts, opts options) jsonCount {
 		v := c.bytes
 		item.Bytes = &v
 	}
+	if opts.maxLine {
+		v := c.maxLine
+		item.MaxLine = &v
+	}
 	return item
 }
 
@@ -151,6 +160,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&opts.words, "w", false, "print word counts")
 	fs.BoolVar(&opts.runes, "r", false, "print rune counts")
 	fs.BoolVar(&opts.bytes, "b", false, "print byte counts")
+	fs.BoolVar(&opts.maxLine, "L", false, "print maximum line length in runes")
 	fs.BoolVar(&opts.json, "json", false, "print counts as JSON")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: runecount [flags] [file...]")
@@ -160,7 +170,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	if !opts.lines && !opts.words && !opts.runes && !opts.bytes {
+	if !opts.lines && !opts.words && !opts.runes && !opts.bytes && !opts.maxLine {
 		opts.lines = true
 		opts.words = true
 		opts.runes = true
@@ -201,6 +211,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		total.words += c.words
 		total.runes += c.runes
 		total.bytes += c.bytes
+		if c.maxLine > total.maxLine {
+			total.maxLine = c.maxLine
+		}
 	}
 
 	var totalPtr *counts
