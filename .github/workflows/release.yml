@@ -32,6 +32,10 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/runecount-darwin-arm64 .
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o dist/runecount-windows-amd64.exe .
 
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum runecount-* > checksums.txt
+
       - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:
