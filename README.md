@@ -11,6 +11,8 @@ Built while learning Go because Windows PowerShell has no built-in `wc` command 
 go install github.com/Custard-dev/runecount@latest
 ```
 
+Prebuilt binaries are on [Releases](https://github.com/Custard-dev/runecount/releases).
+
 Or build from source:
 
 ```powershell
