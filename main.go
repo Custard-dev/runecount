@@ -2,13 +2,27 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 )
+
+var version string
+
+func resolveVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
 
 type options struct {
 	lines   bool
@@ -154,6 +168,7 @@ func countInput(path string, stdin io.Reader) (counts, error) {
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var opts options
+	var showVersion bool
 	fs := flag.NewFlagSet("runecount", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.BoolVar(&opts.lines, "l", false, "print newline counts")
@@ -162,12 +177,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.BoolVar(&opts.bytes, "b", false, "print byte counts")
 	fs.BoolVar(&opts.maxLine, "L", false, "print maximum line length in runes")
 	fs.BoolVar(&opts.json, "json", false, "print counts as JSON")
+	fs.BoolVar(&showVersion, "version", false, "print version")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: runecount [flags] [file...]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
 		return 2
+	}
+	if showVersion {
+		fmt.Fprintf(stdout, "runecount %s\n", resolveVersion())
+		return 0
 	}
 
 	if !opts.lines && !opts.words && !opts.runes && !opts.bytes && !opts.maxLine {
