@@ -211,4 +211,30 @@ func TestRun(t *testing.T) {
 			t.Errorf("got %v, want map[max_line:3]", got)
 		}
 	})
+
+	t.Run("version flag", func(t *testing.T) {
+		orig := version
+		version = "v0.1.0"
+		t.Cleanup(func() { version = orig })
+
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-version"}, strings.NewReader(""), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		if stdout.String() != "runecount v0.1.0\n" {
+			t.Errorf("got %q, want %q", stdout.String(), "runecount v0.1.0\n")
+		}
+	})
+
+	t.Run("help returns zero", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-h"}, strings.NewReader(""), &stdout, &stderr)
+		if code != 0 {
+			t.Errorf("exit code = %d, want 0", code)
+		}
+		if !strings.Contains(stderr.String(), "Usage: runecount") {
+			t.Errorf("expected usage in stderr, got %q", stderr.String())
+		}
+	})
 }
