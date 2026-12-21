@@ -166,6 +166,34 @@ func countInput(path string, stdin io.Reader) (counts, error) {
 	return countFile(path)
 }
 
+func expandShortFlags(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i, arg := range args {
+		if len(arg) == 0 || arg[0] != '-' || arg == "-" || arg == "--" {
+			return append(out, args[i:]...)
+		}
+		if len(arg) > 2 && isShortFlagCluster(arg[1:]) {
+			for j := 1; j < len(arg); j++ {
+				out = append(out, "-"+arg[j:j+1])
+			}
+			continue
+		}
+		out = append(out, arg)
+	}
+	return out
+}
+
+func isShortFlagCluster(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case 'l', 'w', 'r', 'b', 'L':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var opts options
 	var showVersion bool
@@ -182,7 +210,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: runecount [flags] [file...]")
 		fs.PrintDefaults()
 	}
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(expandShortFlags(args)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}

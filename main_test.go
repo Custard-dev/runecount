@@ -237,4 +237,50 @@ func TestRun(t *testing.T) {
 			t.Errorf("expected usage in stderr, got %q", stderr.String())
 		}
 	})
+
+	t.Run("combined short flags", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-lw", fileA}, strings.NewReader(""), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		want := "1 2 " + fileA + "\n"
+		if stdout.String() != want {
+			t.Errorf("got %q, want %q", stdout.String(), want)
+		}
+	})
+
+	t.Run("combined short flags with json and max line", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-rL", "-json"}, strings.NewReader("ab\n日本語\n"), &stdout, &stderr)
+		if code != 0 {
+			t.Fatalf("exit code = %d, stderr = %q", code, stderr.String())
+		}
+		var got map[string]int
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal json: %v (%q)", err, stdout.String())
+		}
+		if len(got) != 2 || got["runes"] != 7 || got["max_line"] != 3 {
+			t.Errorf("got %v, want map[runes:7 max_line:3]", got)
+		}
+	})
+
+	t.Run("combined short flags with unknown char fails", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-lx"}, strings.NewReader(""), &stdout, &stderr)
+		if code != 2 {
+			t.Errorf("exit code = %d, want 2", code)
+		}
+	})
+
+	t.Run("stop expanding short flags after --", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"-l", "--", "-rw"}, strings.NewReader(""), &stdout, &stderr)
+		if code != 1 {
+			t.Errorf("exit code = %d, want 1", code)
+		}
+		if !strings.Contains(stderr.String(), "-rw") {
+			t.Errorf("expected -rw treated as filename in stderr, got %q", stderr.String())
+		}
+	})
 }

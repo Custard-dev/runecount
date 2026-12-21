@@ -33,6 +33,7 @@ Pass one or more file paths (use `-` for standard input), or pipe text directly 
 ```powershell
 runecount notes.txt
 runecount -r notes.txt
+runecount -lw notes.txt
 runecount notes.txt -
 runecount -json notes.txt
 ```
